@@ -91,6 +91,28 @@ class AdditionalSalary(Document):
 
 @frappe.whitelist()
 def get_additional_salary_component(employee, start_date, end_date, component_type):
+	can_read_all = frappe.has_permission("Additional Salary", "read")
+	if not can_read_all and employee not in get_employees_of_session_user():
+		frappe.throw(_("Not permitted to view Additional Salary of Employee {0}").format(employee),
+			frappe.PermissionError)
+
+	salary_components_details, additional_salary_details = get_additional_salary_components(
+		employee, start_date, end_date, component_type)
+
+	if can_read_all:
+		for d in additional_salary_details:
+			if not frappe.has_permission("Additional Salary", "read", doc=d["name"]):
+				frappe.throw(_("Not permitted to view Additional Salary {0}").format(d["name"]),
+					frappe.PermissionError)
+
+	return salary_components_details, additional_salary_details
+
+def get_employees_of_session_user():
+	if frappe.session.user == "Guest":
+		return []
+	return frappe.db.sql_list("select name from `tabEmployee` where user_id=%s", frappe.session.user)
+
+def get_additional_salary_components(employee, start_date, end_date, component_type):
 	additional_salaries = frappe.db.sql("""
 		select name, salary_component, type, amount, overwrite_salary_structure_amount, deduct_full_tax_on_selected_payroll_date
 		from `tabAdditional Salary`
