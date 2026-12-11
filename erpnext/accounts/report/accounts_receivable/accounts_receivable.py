@@ -619,17 +619,21 @@ class ReceivablePayableReport(object):
 			self.add_supplier_filters(conditions, values)
 
 		if self.filters.cost_center:
-			self.get_cost_center_conditions(conditions)
+			self.get_cost_center_conditions(conditions, values)
 
 		self.add_accounting_dimensions_filters(conditions, values)
 		return " and ".join(conditions), values
 
-	def get_cost_center_conditions(self, conditions):
+	def get_cost_center_conditions(self, conditions, values):
 		lft, rgt = frappe.db.get_value("Cost Center", self.filters.cost_center, ["lft", "rgt"])
 		cost_center_list = [center.name for center in frappe.get_list("Cost Center", filters = {'lft': (">=", lft), 'rgt': ("<=", rgt)})]
 
-		cost_center_string = '", "'.join(cost_center_list)
-		conditions.append('cost_center in ("{0}")'.format(cost_center_string))
+		if not cost_center_list:
+			conditions.append("1=0")
+			return
+
+		conditions.append("cost_center in (%s)" % ", ".join(["%s"] * len(cost_center_list)))
+		values += cost_center_list
 
 	def get_order_by_condition(self):
 		if self.filters.get('group_by_party'):
