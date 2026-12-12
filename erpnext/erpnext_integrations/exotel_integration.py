@@ -67,6 +67,7 @@ def create_call_log(call_payload):
 
 @frappe.whitelist()
 def get_call_status(call_id):
+	validate_telephony_access()
 	endpoint = get_exotel_endpoint('Calls/{call_id}.json'.format(call_id=call_id))
 	response = requests.get(endpoint)
 	status = response.json().get('Call', {}).get('Status')
@@ -74,6 +75,7 @@ def get_call_status(call_id):
 
 @frappe.whitelist()
 def make_a_call(from_number, to_number, caller_id):
+	validate_telephony_access()
 	endpoint = get_exotel_endpoint('Calls/connect.json?details=true')
 	response = requests.post(endpoint, data={
 		'From': from_number,
@@ -82,6 +84,10 @@ def make_a_call(from_number, to_number, caller_id):
 	})
 
 	return response.json()
+
+def validate_telephony_access():
+	if 'System Manager' not in frappe.get_roles():
+		frappe.throw(_('Not permitted to use the Exotel account'), frappe.PermissionError)
 
 def get_exotel_settings():
 	return frappe.get_single('Exotel Settings')
