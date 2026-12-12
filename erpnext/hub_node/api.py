@@ -10,6 +10,33 @@ from six import string_types
 
 current_user = frappe.session.user
 
+# Hub methods the marketplace pages may call through `call_hub_method`.
+# Anything else, notably `add_hub_user` which returns a new hub password,
+# must only be reached from server-side code after a role check.
+BROWSER_HUB_METHODS = frozenset([
+	'add_item_review',
+	'add_item_to_seller_featured_items',
+	'add_item_to_user_saved_items',
+	'add_item_view',
+	'add_reported_item',
+	'get_buying_items_for_messages',
+	'get_categories',
+	'get_data_for_homepage',
+	'get_featured_items_of_seller',
+	'get_hub_seller_page_info',
+	'get_item_details',
+	'get_item_reviews',
+	'get_items',
+	'get_messages',
+	'get_saved_items_of_user',
+	'get_selling_items_for_messages',
+	'remove_item_from_seller_featured_items',
+	'remove_item_from_user_saved_items',
+	'send_message',
+])
+
+MARKETPLACE_MANAGER_ROLES = ['System Manager', 'Item Manager']
+
 
 @frappe.whitelist()
 def register_marketplace(company, company_description):
@@ -30,6 +57,8 @@ def register_marketplace(company, company_description):
 
 @frappe.whitelist()
 def register_users(user_list):
+	validate_marketplace_manager()
+
 	user_list = json.loads(user_list)
 
 	settings = frappe.get_single('Marketplace Settings')
@@ -44,7 +73,11 @@ def validate_registerer():
 	if current_user == 'Administrator':
 		frappe.throw(_('Please login as another user to register on Marketplace'))
 
-	valid_roles = ['System Manager', 'Item Manager']
+	validate_marketplace_manager()
+
+
+def validate_marketplace_manager():
+	valid_roles = MARKETPLACE_MANAGER_ROLES
 
 	if not frappe.utils.is_subset(valid_roles, frappe.get_roles()):
 		frappe.throw(_('Only users with {0} role can register on Marketplace').format(', '.join(valid_roles)),
@@ -53,11 +86,19 @@ def validate_registerer():
 
 @frappe.whitelist()
 def call_hub_method(method, params=None):
+	if method not in BROWSER_HUB_METHODS:
+		frappe.throw(_('Hub method {0} is not allowed').format(method), frappe.PermissionError)
+
+	return _call_hub_method(method, params)
+
+
+def _call_hub_method(method, params=None):
 	connection = get_hub_connection()
 
 	if isinstance(params, string_types):
 		params = json.loads(params)
 
+	params = dict(params or {})
 	params.update({
 		'cmd': 'hub.hub.api.' + method
 	})
@@ -164,7 +205,7 @@ def publish_selected_items(items_to_publish):
 def unpublish_item(item_code, hub_item_name):
 	''' Remove item listing from the marketplace '''
 
-	response = call_hub_method('unpublish_item', {
+	response = _call_hub_method('unpublish_item', {
 		'hub_item_name': hub_item_name
 	})
 
@@ -184,7 +225,7 @@ def get_unregistered_users():
 
 
 def item_sync_preprocess(intended_item_publish_count):
-	response = call_hub_method('pre_items_publish', {
+	response = _call_hub_method('pre_items_publish', {
 		'intended_item_publish_count': intended_item_publish_count
 	})
 
@@ -196,7 +237,7 @@ def item_sync_preprocess(intended_item_publish_count):
 
 
 def item_sync_postprocess():
-	response = call_hub_method('post_items_publish', {})
+	response = _call_hub_method('post_items_publish', {})
 	if response:
 		frappe.db.set_value('Marketplace Settings', 'Marketplace Settings', 'last_sync_datetime', frappe.utils.now())
 	else:
