@@ -11,6 +11,7 @@ from frappe.model.naming import make_autoname
 from frappe import msgprint, _
 from erpnext.payroll.doctype.payroll_entry.payroll_entry import get_start_end_dates
 from erpnext.hr.doctype.employee.employee import get_holiday_list_for_employee
+from erpnext.hr.utils import get_leave_application_for_date
 from erpnext.utilities.transaction_base import TransactionBase
 from frappe.utils.background_jobs import enqueue
 from erpnext.payroll.doctype.additional_salary.additional_salary import get_additional_salary_component
@@ -19,6 +20,9 @@ from erpnext.payroll.doctype.employee_benefit_application.employee_benefit_appli
 from erpnext.payroll.doctype.employee_benefit_claim.employee_benefit_claim import get_benefit_claim_amount, get_last_payroll_period_benefits
 from erpnext.loan_management.doctype.loan_repayment.loan_repayment import calculate_amounts, create_repayment_entry
 from erpnext.accounts.utils import get_fiscal_year
+
+# Longest payroll frequency (Monthly) spans at most 31 days
+MAX_PAYROLL_PERIOD_DAYS = 31
 
 class SalarySlip(TransactionBase):
 	def __init__(self, *args, **kwargs):
@@ -99,6 +103,16 @@ class SalarySlip(TransactionBase):
 	def validate_dates(self):
 		if date_diff(self.end_date, self.start_date) < 0:
 			frappe.throw(_("To date cannot be before From date"))
+
+		self.validate_payroll_period_length()
+
+	def validate_payroll_period_length(self):
+		if not (self.start_date and self.end_date):
+			return
+
+		if date_diff(self.end_date, self.start_date) + 1 > MAX_PAYROLL_PERIOD_DAYS:
+			frappe.throw(_("Salary Slip period from {0} to {1} cannot be longer than {2} days")
+				.format(cstr(getdate(self.start_date)), cstr(getdate(self.end_date)), MAX_PAYROLL_PERIOD_DAYS))
 
 	def is_rounding_total_disabled(self):
 		return cint(frappe.db.get_single_value("Payroll Settings", "disable_rounded_total"))
@@ -201,6 +215,8 @@ class SalarySlip(TransactionBase):
 	def get_working_days_details(self, joining_date=None, relieving_date=None, lwp=None, for_preview=0):
 		payroll_based_on = frappe.db.get_value("Payroll Settings", None, "payroll_based_on")
 		include_holidays_in_total_working_days = frappe.db.get_single_value("Payroll Settings", "include_holidays_in_total_working_days")
+
+		self.validate_payroll_period_length()
 
 		working_days = date_diff(self.end_date, self.start_date) + 1
 		if for_preview:
@@ -311,37 +327,43 @@ class SalarySlip(TransactionBase):
 
 	def calculate_lwp_or_ppl_based_on_leave_application(self, holidays, working_days):
 		lwp = 0
-		holidays = "','".join(holidays)
+		holidays = set(holidays)
 		daily_wages_fraction_for_half_day = \
 			flt(frappe.db.get_value("Payroll Settings", None, "daily_wages_fraction_for_half_day")) or 0.5
 
+		if working_days <= 0:
+			return lwp
+
+		start_date = getdate(self.start_date)
+		last_date = add_days(start_date, working_days - 1)
+		leave_applications = frappe.db.sql("""
+			SELECT t1.name, t1.from_date, t1.to_date, t1.half_day, t1.half_day_date,
+				t2.is_ppl, t2.fraction_of_daily_salary_per_leave, t2.include_holiday
+			FROM `tabLeave Application` t1, `tabLeave Type` t2
+			WHERE t2.name = t1.leave_type
+			AND (t2.is_lwp = 1 or t2.is_ppl = 1)
+			AND t1.docstatus = 1
+			AND t1.employee = %(employee)s
+			AND ifnull(t1.salary_slip, '') = ''
+			AND t1.from_date <= %(last_date)s
+			AND t1.to_date >= %(start_date)s
+			""", {"employee": self.employee, "start_date": start_date, "last_date": last_date}, as_dict=1)
+
+		if not leave_applications:
+			return lwp
+
 		for d in range(working_days):
-			dt = add_days(cstr(getdate(self.start_date)), d)
-			leave = frappe.db.sql("""
-				SELECT t1.name,
-					CASE WHEN (t1.half_day_date = %(dt)s or t1.to_date = t1.from_date)
-					THEN t1.half_day else 0 END,
-					t2.is_ppl,
-					t2.fraction_of_daily_salary_per_leave
-				FROM `tabLeave Application` t1, `tabLeave Type` t2
-				WHERE t2.name = t1.leave_type
-				AND (t2.is_lwp = 1 or t2.is_ppl = 1)
-				AND t1.docstatus = 1
-				AND t1.employee = %(employee)s
-				AND ifnull(t1.salary_slip, '') = ''
-				AND CASE
-					WHEN t2.include_holiday != 1
-						THEN %(dt)s not in ('{0}') and %(dt)s between from_date and to_date
-					WHEN t2.include_holiday
-						THEN %(dt)s between from_date and to_date
-					END
-				""".format(holidays), {"employee": self.employee, "dt": dt})
+			dt = add_days(start_date, d)
+			leave = get_leave_application_for_date(leave_applications, dt, holidays)
 
 			if leave:
 				equivalent_lwp_count = 0
-				is_half_day_leave = cint(leave[0][1])
-				is_partially_paid_leave = cint(leave[0][2])
-				fraction_of_daily_salary_per_leave = flt(leave[0][3])
+				is_half_day_leave = 0
+				if (leave.half_day_date and getdate(leave.half_day_date) == dt) \
+					or getdate(leave.from_date) == getdate(leave.to_date):
+					is_half_day_leave = cint(leave.half_day)
+				is_partially_paid_leave = cint(leave.is_ppl)
+				fraction_of_daily_salary_per_leave = flt(leave.fraction_of_daily_salary_per_leave)
 
 				equivalent_lwp_count =  (1 - daily_wages_fraction_for_half_day) if is_half_day_leave else 1
 
