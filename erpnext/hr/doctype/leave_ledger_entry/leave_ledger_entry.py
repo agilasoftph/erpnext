@@ -7,6 +7,7 @@ import frappe
 from frappe.model.document import Document
 from frappe import _
 from frappe.utils import add_days, today, flt, DATE_FORMAT, getdate
+from six import string_types
 
 class LeaveLedgerEntry(Document):
 	def validate(self):
@@ -52,7 +53,10 @@ def create_leave_ledger_entry(ref_doc, args, submit=True):
 	ledger.update(args)
 
 	if submit:
-		frappe.get_doc(ledger).submit()
+		doc = frappe.get_doc(ledger)
+		# permission is enforced on the leave document that triggers the entry
+		doc.flags.ignore_permissions = 1
+		doc.submit()
 	else:
 		delete_ledger_entry(ledger)
 
@@ -147,6 +151,13 @@ def get_remaining_leaves(allocation):
 @frappe.whitelist()
 def expire_allocation(allocation, expiry_date=None):
 	''' expires non-carry forwarded allocation '''
+	if isinstance(allocation, string_types) or type(allocation) is dict:
+		# called over HTTP: act only on the stored allocation the user may submit
+		allocation = frappe.get_doc("Leave Allocation", frappe.parse_json(allocation).get("name"))
+		allocation.check_permission("submit")
+		if allocation.docstatus != 1:
+			frappe.throw(_("Only submitted allocations can be expired"))
+
 	leaves = get_remaining_leaves(allocation)
 	expiry_date = expiry_date if expiry_date else allocation.to_date
 
