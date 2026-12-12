@@ -73,6 +73,9 @@ def place_order():
 		["company", "allow_items_not_in_stock"], as_dict=1)
 	quotation.company = cart_settings.company
 
+	if quotation.shipping_rule and quotation.shipping_rule not in get_shipping_rules(quotation):
+		throw(_("Shipping Rule {0} is not applicable for your shipping address").format(quotation.shipping_rule))
+
 	quotation.flags.ignore_permissions = True
 	quotation.submit()
 
@@ -511,6 +514,9 @@ def get_address_docs(doctype=None, txt=None, filters=None, limit_start=0, limit_
 def apply_shipping_rule(shipping_rule):
 	quotation = _get_cart_quotation()
 
+	if shipping_rule not in get_shipping_rules(quotation):
+		throw(_("Shipping Rule {0} is not applicable for your shipping address").format(shipping_rule))
+
 	quotation.shipping_rule = shipping_rule
 
 	apply_cart_settings(quotation=quotation)
@@ -521,18 +527,17 @@ def apply_shipping_rule(shipping_rule):
 	return get_cart_quotation(quotation)
 
 def _apply_shipping_rule(party=None, quotation=None, cart_settings=None):
-	if not quotation.shipping_rule:
-		shipping_rules = get_shipping_rules(quotation, cart_settings)
+	shipping_rules = get_shipping_rules(quotation, cart_settings)
 
-		if not shipping_rules:
-			return
+	if not shipping_rules:
+		quotation.shipping_rule = None
+		return
 
-		elif quotation.shipping_rule not in shipping_rules:
-			quotation.shipping_rule = shipping_rules[0]
+	if quotation.shipping_rule not in shipping_rules:
+		quotation.shipping_rule = shipping_rules[0]
 
-	if quotation.shipping_rule:
-		quotation.run_method("apply_shipping_rule")
-		quotation.run_method("calculate_taxes_and_totals")
+	quotation.run_method("apply_shipping_rule")
+	quotation.run_method("calculate_taxes_and_totals")
 
 def get_applicable_shipping_rules(party=None, quotation=None):
 	shipping_rules = get_shipping_rules(quotation)
