@@ -3,6 +3,7 @@
 
 import frappe
 from erpnext.shopping_cart.product_info import get_product_info_for_website
+from erpnext.portal.product_configurator.utils import get_permitted_field_filters
 
 class ProductQuery:
 	"""Query engine for product listing
@@ -18,7 +19,8 @@ class ProductQuery:
 	    or_filters (list)
 	"""
 
-	def __init__(self):
+	def __init__(self, item_group=None):
+		self.item_group = item_group
 		self.settings = frappe.get_doc("Products Settings")
 		self.cart_settings = frappe.get_doc("Shopping Cart Settings")
 		self.page_length = self.settings.products_per_page or 20
@@ -41,6 +43,7 @@ class ProductQuery:
 		    list: List of results with set fields
 		"""
 		if fields: self.build_fields_filters(fields)
+		if self.item_group: self.filters.append(['item_group', '=', self.item_group])
 		if search_term: self.build_search_filters(search_term)
 
 		result = []
@@ -86,8 +89,10 @@ class ProductQuery:
 		Args:
 		    filters (dict): Filters
 		"""
+		filters = get_permitted_field_filters(filters, self.item_group)
+
 		for field, values in filters.items():
-			if not values:
+			if not values or (self.item_group and field == 'item_group'):
 				continue
 
 			if isinstance(values, list):
