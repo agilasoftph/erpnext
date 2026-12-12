@@ -44,6 +44,10 @@ def validate_registerer():
 	if current_user == 'Administrator':
 		frappe.throw(_('Please login as another user to register on Marketplace'))
 
+	validate_marketplace_roles()
+
+
+def validate_marketplace_roles():
 	valid_roles = ['System Manager', 'Item Manager']
 
 	if not frappe.utils.is_subset(valid_roles, frappe.get_roles()):
@@ -176,9 +180,12 @@ def unpublish_item(item_code, hub_item_name):
 
 @frappe.whitelist()
 def get_unregistered_users():
+	validate_marketplace_roles()
+
 	settings = frappe.get_single('Marketplace Settings')
 	registered_users = [user.user for user in settings.users] + ['Administrator', 'Guest']
-	all_users = [user.name for user in frappe.db.get_all('User', filters={'enabled': 1})]
+	all_users = [user.name for user in frappe.get_list('User', filters={'enabled': 1},
+		fields=['name'], limit_page_length=0)]
 	unregistered_users = [user for user in all_users if user not in registered_users]
 	return unregistered_users
 
