@@ -9,7 +9,8 @@ from frappe.utils import date_diff, getdate, rounded, add_days, cstr, cint, flt
 from frappe.model.document import Document
 from erpnext.payroll.doctype.payroll_period.payroll_period import get_payroll_period_days, get_period_factor
 from erpnext.payroll.doctype.salary_structure_assignment.salary_structure_assignment import get_assigned_salary_structure
-from erpnext.hr.utils import get_sal_slip_total_benefit_given, get_holidays_for_employee, get_previous_claimed_amount
+from erpnext.hr.utils import get_sal_slip_total_benefit_given, get_holidays_for_employee, get_previous_claimed_amount, \
+	get_leave_application_for_date
 
 class EmployeeBenefitApplication(Document):
 	def validate(self):
@@ -149,22 +150,31 @@ def get_max_benefits_remaining(employee, on_date, payroll_period):
 
 def calculate_lwp(employee, start_date, holidays, working_days):
 	lwp = 0
-	holidays = "','".join(holidays)
+	if working_days <= 0:
+		return lwp
+
+	holidays = set(holidays)
+	start_date = getdate(start_date)
+	last_date = add_days(start_date, working_days - 1)
+	leave_applications = frappe.db.sql("""
+		select t1.name, t1.half_day, t1.from_date, t1.to_date, t2.include_holiday
+		from `tabLeave Application` t1, `tabLeave Type` t2
+		where t2.name = t1.leave_type
+		and t2.is_lwp = 1
+		and t1.docstatus = 1
+		and t1.employee = %(employee)s
+		and t1.from_date <= %(last_date)s
+		and t1.to_date >= %(start_date)s
+		""", {"employee": employee, "start_date": start_date, "last_date": last_date}, as_dict=1)
+
+	if not leave_applications:
+		return lwp
+
 	for d in range(working_days):
-		dt = add_days(cstr(getdate(start_date)), d)
-		leave = frappe.db.sql("""
-			select t1.name, t1.half_day
-			from `tabLeave Application` t1, `tabLeave Type` t2
-			where t2.name = t1.leave_type
-			and t2.is_lwp = 1
-			and t1.docstatus = 1
-			and t1.employee = %(employee)s
-			and CASE WHEN t2.include_holiday != 1 THEN %(dt)s not in ('{0}') and %(dt)s between from_date and to_date
-			WHEN t2.include_holiday THEN %(dt)s between from_date and to_date
-			END
-			""".format(holidays), {"employee": employee, "dt": dt})
+		dt = add_days(start_date, d)
+		leave = get_leave_application_for_date(leave_applications, dt, holidays)
 		if leave:
-			lwp = cint(leave[0][1]) and (lwp + 0.5) or (lwp + 1)
+			lwp = cint(leave.half_day) and (lwp + 0.5) or (lwp + 1)
 	return lwp
 
 def get_benefit_component_amount(employee, start_date, end_date, salary_component, sal_struct, payroll_frequency, payroll_period):

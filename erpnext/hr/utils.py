@@ -4,7 +4,7 @@
 from __future__ import unicode_literals
 import frappe, erpnext
 from frappe import _
-from frappe.utils import formatdate, format_datetime, getdate, get_datetime, nowdate, flt, cstr, add_days, today
+from frappe.utils import formatdate, format_datetime, getdate, get_datetime, nowdate, flt, cstr, add_days, today, cint
 from frappe.model.document import Document
 from frappe.desk.form import assign_to
 from erpnext.hr.doctype.employee.employee import get_holiday_list_for_employee
@@ -438,6 +438,19 @@ def get_holidays_for_employee(employee, start_date, end_date):
 	holidays = [cstr(i) for i in holidays]
 
 	return holidays
+
+def get_leave_application_for_date(leave_applications, date, holidays):
+	'''Return the first leave application covering `date`.
+	Holidays are skipped unless the leave type includes them.'''
+	date = getdate(date)
+	for leave in leave_applications:
+		if leave.include_holiday is None:
+			continue
+		if not (getdate(leave.from_date) <= date <= getdate(leave.to_date)):
+			continue
+		if cint(leave.include_holiday) != 1 and cstr(date) in holidays:
+			continue
+		return leave
 
 @erpnext.allow_regional
 def calculate_annual_eligible_hra_exemption(doc):
