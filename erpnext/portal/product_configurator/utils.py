@@ -2,6 +2,7 @@ import frappe
 from frappe.utils import cint
 from erpnext.portal.product_configurator.item_variants_cache import ItemVariantsCacheManager
 from erpnext.shopping_cart.product_info import get_product_info_for_website
+from erpnext.shopping_cart.product_query import get_allowed_filter_fields
 
 def get_field_filter_data():
 	product_settings = get_product_settings()
@@ -273,9 +274,10 @@ def get_items_with_selected_attributes(item_code, selected_attributes):
 
 def get_items_by_fields(field_filters):
 	meta = frappe.get_meta('Item')
+	allowed_fields = get_allowed_filter_fields(get_product_settings())
 	filters = []
 	for fieldname, values in field_filters.items():
-		if not values: continue
+		if not values or fieldname not in allowed_fields: continue
 
 		_doctype = 'Item'
 		_fieldname = fieldname
