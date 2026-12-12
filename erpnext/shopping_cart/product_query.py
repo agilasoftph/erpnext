@@ -18,9 +18,10 @@ class ProductQuery:
 	    or_filters (list)
 	"""
 
-	def __init__(self):
+	def __init__(self, filter_doc=None):
 		self.settings = frappe.get_doc("Products Settings")
 		self.cart_settings = frappe.get_doc("Shopping Cart Settings")
+		self.allowed_filter_fields = get_allowed_filter_fields(filter_doc or self.settings)
 		self.page_length = self.settings.products_per_page or 20
 		self.fields = ['name', 'item_name', 'item_code', 'website_image', 'variant_of', 'has_variants', 'item_group', 'image', 'web_long_description', 'description', 'route']
 		self.filters = []
@@ -86,8 +87,11 @@ class ProductQuery:
 		Args:
 		    filters (dict): Filters
 		"""
+		if not isinstance(filters, dict):
+			return
+
 		for field, values in filters.items():
-			if not values:
+			if not values or field not in self.allowed_filter_fields:
 				continue
 
 			if isinstance(values, list):
@@ -121,3 +125,19 @@ class ProductQuery:
 		# Build or filters for query
 		search = '%{}%'.format(search_term)
 		self.or_filters += [[field, 'like', search] for field in search_fields]
+
+
+def get_allowed_filter_fields(filter_doc):
+	"""Item fields website visitors may filter on.
+
+	Only the filter fields configured on `filter_doc` (Products Settings or an Item Group)
+	that are Link or Table MultiSelect fields, so other Item columns such as costs
+	cannot be probed through request filters.
+	"""
+	configured = set(row.fieldname for row in (filter_doc.get("filter_fields") or []))
+	meta = frappe.get_meta("Item")
+
+	return set(
+		df.fieldname for df in meta.fields
+		if df.fieldname in configured and df.fieldtype in ("Link", "Table MultiSelect")
+	)
