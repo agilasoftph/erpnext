@@ -8,14 +8,14 @@ from frappe import _
 from frappe.utils import date_diff, getdate, rounded, add_days, cstr, cint, flt
 from frappe.model.document import Document
 from erpnext.payroll.doctype.payroll_period.payroll_period import get_payroll_period_days, get_period_factor
-from erpnext.payroll.doctype.salary_structure_assignment.salary_structure_assignment import get_assigned_salary_structure
+from erpnext.payroll.doctype.salary_structure_assignment.salary_structure_assignment import get_assigned_salary_structure, get_authorized_employee
 from erpnext.hr.utils import get_sal_slip_total_benefit_given, get_holidays_for_employee, get_previous_claimed_amount
 
 class EmployeeBenefitApplication(Document):
 	def validate(self):
 		self.validate_duplicate_on_payroll_period()
 		if not self.max_benefits:
-			self.max_benefits = get_max_benefits_remaining(self.employee, self.date, self.payroll_period)
+			self.max_benefits = get_employee_max_benefits_remaining(self.employee, self.date, self.payroll_period)
 		if self.max_benefits and self.max_benefits > 0:
 			self.validate_max_benefit_for_component()
 			self.validate_prev_benefit_claim()
@@ -102,6 +102,9 @@ class EmployeeBenefitApplication(Document):
 
 @frappe.whitelist()
 def get_max_benefits(employee, on_date):
+	return get_employee_max_benefits(get_authorized_employee(employee), on_date)
+
+def get_employee_max_benefits(employee, on_date):
 	sal_struct = get_assigned_salary_structure(employee, on_date)
 	if sal_struct:
 		max_benefits = frappe.db.get_value("Salary Structure", sal_struct, "max_benefits")
@@ -111,7 +114,10 @@ def get_max_benefits(employee, on_date):
 
 @frappe.whitelist()
 def get_max_benefits_remaining(employee, on_date, payroll_period):
-	max_benefits = get_max_benefits(employee, on_date)
+	return get_employee_max_benefits_remaining(get_authorized_employee(employee), on_date, payroll_period)
+
+def get_employee_max_benefits_remaining(employee, on_date, payroll_period):
+	max_benefits = get_employee_max_benefits(employee, on_date)
 	if max_benefits and max_benefits > 0:
 		have_depends_on_payment_days = False
 		per_day_amount_total = 0
@@ -228,7 +234,8 @@ def get_earning_components(doctype, txt, searchfield, start, page_len, filters):
 	if len(filters) < 2:
 		return {}
 
-	salary_structure = get_assigned_salary_structure(filters['employee'], filters['date'])
+	employee = get_authorized_employee(filters['employee'])
+	salary_structure = get_assigned_salary_structure(employee, filters['date'])
 
 	if salary_structure:
 		return frappe.db.sql("""
@@ -239,10 +246,11 @@ def get_earning_components(doctype, txt, searchfield, start, page_len, filters):
 		""", salary_structure)
 	else:
 		frappe.throw(_("Salary Structure not found for employee {0} and date {1}")
-			.format(filters['employee'], filters['date']))
+			.format(employee, filters['date']))
 
 @frappe.whitelist()
 def get_earning_components_max_benefits(employee, date, earning_component):
+	employee = get_authorized_employee(employee)
 	salary_structure = get_assigned_salary_structure(employee, date)
 	amount = frappe.db.sql("""
 			select amount
@@ -250,6 +258,6 @@ def get_earning_components_max_benefits(employee, date, earning_component):
 			where parent = %s and is_flexible_benefit = 1
 			and salary_component = %s
 			order by name
-		""", salary_structure, earning_component)
+		""", (salary_structure, earning_component))
 
 	return amount if amount else 0
