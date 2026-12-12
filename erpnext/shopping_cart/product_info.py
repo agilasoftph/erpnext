@@ -17,29 +17,38 @@ def get_product_info_for_website(item_code, skip_quotation_creation=False):
 	if not cart_settings.enabled:
 		return frappe._dict()
 
+	item = get_published_item(item_code)
+	if not item:
+		return frappe._dict()
+
+	item_code = item.name
+
 	cart_quotation = frappe._dict()
 	if not skip_quotation_creation:
 		cart_quotation = _get_cart_quotation()
 
 	selling_price_list = cart_quotation.get("selling_price_list") if cart_quotation else _set_price_list(cart_settings, None)
 
-	price = get_price(
-		item_code,
-		selling_price_list,
-		cart_settings.default_customer_group,
-		cart_settings.company
-	)
+	price = None
+	if cart_settings.show_price:
+		price = get_price(
+			item_code,
+			selling_price_list,
+			cart_settings.default_customer_group,
+			cart_settings.company
+		)
 
 	stock_status = get_qty_in_stock(item_code, "website_warehouse")
+	show_stock_qty = show_quantity_in_website()
 
 	product_info = {
 		"price": price,
-		"stock_qty": stock_status.stock_qty,
+		"stock_qty": stock_status.stock_qty if show_stock_qty else None,
 		"in_stock": stock_status.in_stock if stock_status.is_stock_item else get_non_stock_item_status(item_code, "website_warehouse"),
 		"qty": 0,
-		"uom": frappe.db.get_value("Item", item_code, "stock_uom"),
-		"show_stock_qty": show_quantity_in_website(),
-		"sales_uom": frappe.db.get_value("Item", item_code, "sales_uom")
+		"uom": item.stock_uom,
+		"show_stock_qty": show_stock_qty,
+		"sales_uom": item.sales_uom
 	}
 
 	if product_info["price"]:
@@ -52,6 +61,22 @@ def get_product_info_for_website(item_code, skip_quotation_creation=False):
 		"product_info": product_info,
 		"cart_settings": cart_settings
 	})
+
+def get_published_item(item_code):
+	if not item_code or not isinstance(item_code, str):
+		return None
+
+	item = frappe.db.get_value("Item", item_code,
+		["name", "show_in_website", "show_variant_in_website", "disabled", "stock_uom", "sales_uom"],
+		as_dict=True)
+
+	if not item or item.disabled:
+		return None
+
+	if not (item.show_in_website or item.show_variant_in_website):
+		return None
+
+	return item
 
 def set_product_info_for_website(item):
 	"""set product price uom for website"""

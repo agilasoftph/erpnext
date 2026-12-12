@@ -244,7 +244,7 @@ def get_next_attribute_and_values(item_code, selected_attributes):
 		product_info = data.product_info
 		if product_info:
 			product_info["allow_items_not_in_stock"] = cint(data.cart_settings.allow_items_not_in_stock)
-		if not data.cart_settings.show_price:
+		if not data.cart_settings or not data.cart_settings.show_price:
 			product_info = None
 	else:
 		product_info = None
