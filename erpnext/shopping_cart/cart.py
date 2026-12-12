@@ -178,14 +178,32 @@ def get_shopping_cart_menu(context=None):
 	return frappe.render_template('templates/includes/cart/cart_dropdown.html', context)
 
 
+CART_ADDRESS_FIELDS = ('address_title', 'address_type', 'address_line1', 'address_line2',
+	'city', 'state', 'country', 'pincode', 'phone')
+
 @frappe.whitelist()
 def add_new_address(doc):
-	doc = frappe.parse_json(doc)
-	doc.update({
-		'doctype': 'Address'
+	doc = frappe.parse_json(doc) or {}
+	if not isinstance(doc, dict):
+		frappe.throw(_("Invalid address"))
+
+	party = get_party()
+	if not party or party.doctype != "Customer":
+		frappe.throw(_("Addresses can only be added for your own customer account"),
+			frappe.PermissionError)
+
+	# Only the cart dialog's fields are accepted; links, company-address flags
+	# and the document name are never taken from the request.
+	address = frappe.new_doc("Address")
+	for fieldname in CART_ADDRESS_FIELDS:
+		if doc.get(fieldname) is not None:
+			address.set(fieldname, doc.get(fieldname))
+
+	address.append("links", {
+		"link_doctype": party.doctype,
+		"link_name": party.name
 	})
-	address = frappe.get_doc(doc)
-	address.save(ignore_permissions=True)
+	address.insert(ignore_permissions=True)
 
 	return address
 
