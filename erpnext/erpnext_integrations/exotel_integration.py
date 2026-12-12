@@ -1,17 +1,38 @@
+import hmac
+
 import frappe
 import requests
 from frappe import _
 
-# api/method/erpnext.erpnext_integrations.exotel_integration.handle_incoming_call
-# api/method/erpnext.erpnext_integrations.exotel_integration.handle_end_call
-# api/method/erpnext.erpnext_integrations.exotel_integration.handle_missed_call
+# api/method/erpnext.erpnext_integrations.exotel_integration.handle_incoming_call?webhook_verify_token=<token>
+# api/method/erpnext.erpnext_integrations.exotel_integration.handle_end_call?webhook_verify_token=<token>
+# api/method/erpnext.erpnext_integrations.exotel_integration.handle_missed_call?webhook_verify_token=<token>
+
+def is_authorized_webhook(call_payload):
+	"""Return True only when Exotel is enabled and the request carries the configured webhook token.
+
+	Raises PermissionError when the integration is enabled but the token is missing or wrong.
+	"""
+	exotel_settings = get_exotel_settings()
+	if not exotel_settings.enabled:
+		return False
+
+	expected_token = exotel_settings.webhook_verify_token
+	provided_token = call_payload.pop('webhook_verify_token', None)
+	if not (
+		expected_token
+		and isinstance(provided_token, str)
+		and hmac.compare_digest(provided_token.encode('utf-8'), expected_token.encode('utf-8'))
+	):
+		frappe.throw(_('Invalid webhook token'), frappe.PermissionError)
+
+	return True
 
 @frappe.whitelist(allow_guest=True)
 def handle_incoming_call(**kwargs):
-	try:
-		exotel_settings = get_exotel_settings()
-		if not exotel_settings.enabled: return
+	if not is_authorized_webhook(kwargs): return
 
+	try:
 		call_payload = kwargs
 		status = call_payload.get('Status')
 		if status == 'free':
@@ -29,10 +50,12 @@ def handle_incoming_call(**kwargs):
 
 @frappe.whitelist(allow_guest=True)
 def handle_end_call(**kwargs):
+	if not is_authorized_webhook(kwargs): return
 	update_call_log(kwargs, 'Completed')
 
 @frappe.whitelist(allow_guest=True)
 def handle_missed_call(**kwargs):
+	if not is_authorized_webhook(kwargs): return
 	update_call_log(kwargs, 'Missed')
 
 def update_call_log(call_payload, status='Ringing', call_log=None):
