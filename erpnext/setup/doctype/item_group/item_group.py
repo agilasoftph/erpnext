@@ -84,13 +84,8 @@ class ItemGroup(NestedSet, WebsiteGenerator):
 			field_filters = {}
 			start = 0
 
-		if not field_filters:
-			field_filters = {}
-
-		# Ensure the query remains within current item group
-		field_filters['item_group'] = self.name
-
-		engine = ProductQuery()
+		# The engine restricts the query to the current item group
+		engine = ProductQuery(item_group=self.name)
 		context.items = engine.query(attribute_filters, field_filters, search, start)
 
 		filter_engine = ProductFiltersBuilder(self.name)

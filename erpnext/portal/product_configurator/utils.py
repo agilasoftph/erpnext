@@ -271,7 +271,32 @@ def get_items_with_selected_attributes(item_code, selected_attributes):
 	return set.intersection(*items)
 
 
+def get_allowed_filter_fields(item_group=None):
+	'''Item fields that website visitors may filter products by.'''
+	allowed = set()
+
+	product_settings = get_product_settings()
+	if cint(product_settings.enable_field_filters):
+		allowed.update(row.fieldname for row in product_settings.filter_fields)
+
+	if item_group:
+		group = frappe.get_cached_doc('Item Group', item_group)
+		allowed.update(row.fieldname for row in group.filter_fields)
+
+	return allowed
+
+
+def get_permitted_field_filters(field_filters, item_group=None):
+	'''Drop request field filters on Item fields that are not configured as website filters.'''
+	if not field_filters or not isinstance(field_filters, dict):
+		return {}
+
+	allowed = get_allowed_filter_fields(item_group)
+	return {fieldname: values for fieldname, values in field_filters.items() if fieldname in allowed}
+
+
 def get_items_by_fields(field_filters):
+	field_filters = get_permitted_field_filters(field_filters)
 	meta = frappe.get_meta('Item')
 	filters = []
 	for fieldname, values in field_filters.items():
