@@ -4,16 +4,15 @@
 from __future__ import unicode_literals
 import frappe, json
 from frappe import _
-from frappe.utils import add_to_date, date_diff, getdate, nowdate, get_last_day, formatdate, get_link_to_form
+from frappe.utils import add_to_date, date_diff, getdate, nowdate, get_last_day, formatdate, get_link_to_form, now
 from erpnext.accounts.report.general_ledger.general_ledger import execute
-from frappe.utils.dashboard import cache_source
 from frappe.utils.dateutils import get_from_date_from_timespan, get_period_ending
-from frappe.utils.nestedset import get_descendants_of
 
 @frappe.whitelist()
-@cache_source
 def get(chart_name = None, chart = None, no_cache = None, filters = None, from_date = None,
-	to_date = None, timespan = None, time_interval = None, heatmap_year = None):
+	to_date = None, timespan = None, time_interval = None, heatmap_year = None, refresh = None):
+	# Not wrapped in cache_source: its cache is keyed by chart name alone, ignores the
+	# requested filters and is served without running the permission checks below.
 	if chart_name:
 		chart = frappe.get_doc('Dashboard Chart', chart_name)
 	else:
@@ -25,18 +24,27 @@ def get(chart_name = None, chart = None, no_cache = None, filters = None, from_d
 		to_date = chart.to_date
 
 	timegrain = chart.time_interval
-	filters = frappe.parse_json(filters) or frappe.parse_json(chart.filters_json)
+	filters = frappe.parse_json(filters) or frappe.parse_json(chart.filters_json) or {}
 
 	account = filters.get("account")
 	company = filters.get("company")
 
-	if not account and chart_name:
-		frappe.throw(_("Account is not set for the dashboard chart {0}")
-			.format(get_link_to_form("Dashboard Chart", chart_name)))
+	if not account:
+		if chart_name:
+			frappe.throw(_("Account is not set for the dashboard chart {0}")
+				.format(get_link_to_form("Dashboard Chart", chart_name)))
+		frappe.throw(_("Account is not set"))
 
-	if not frappe.db.exists("Account", account) and chart_name:
-		frappe.throw(_("Account {0} does not exists in the dashboard chart {1}")
-			.format(account, get_link_to_form("Dashboard Chart", chart_name)))
+	if not frappe.has_permission("GL Entry", "read"):
+		frappe.throw(_("Not permitted to read {0}").format(_("GL Entry")), frappe.PermissionError)
+
+	if not frappe.db.exists("Account", account):
+		if chart_name:
+			frappe.throw(_("Account {0} does not exists in the dashboard chart {1}")
+				.format(account, get_link_to_form("Dashboard Chart", chart_name)))
+		frappe.throw(_("Account {0} does not exist").format(account))
+
+	frappe.get_doc("Account", account).check_permission("read")
 
 	if not to_date:
 		to_date = nowdate()
@@ -52,6 +60,9 @@ def get(chart_name = None, chart = None, no_cache = None, filters = None, from_d
 
 	# compile balance values
 	result = build_result(account, dates, gl_entries)
+
+	if chart_name:
+		frappe.db.set_value("Dashboard Chart", chart_name, "last_synced_on", now(), update_modified = False)
 
 	return {
 		"labels": [formatdate(r[0].strftime('%Y-%m-%d')) for r in result],
@@ -91,10 +102,13 @@ def build_result(account, dates, gl_entries):
 	return result
 
 def get_gl_entries(account, to_date):
-	child_accounts = get_descendants_of('Account', account, ignore_permissions=True)
+	lft, rgt = frappe.db.get_value('Account', account, ['lft', 'rgt'])
+	child_accounts = [d.name for d in frappe.get_list('Account',
+		fields = ['name'],
+		filters = {'lft': ('>', lft), 'rgt': ('<', rgt)})]
 	child_accounts.append(account)
 
-	return frappe.db.get_all('GL Entry',
+	return frappe.get_list('GL Entry',
 		fields = ['posting_date', 'debit', 'credit'],
 		filters = [
 			dict(posting_date = ('<', to_date)),
