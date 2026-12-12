@@ -203,7 +203,7 @@ class LeaveApplication(Document):
 				frappe.throw(_("The day(s) on which you are applying for leave are holidays. You need not apply for leave."))
 
 			if not is_lwp(self.leave_type):
-				self.leave_balance = get_leave_balance_on(self.employee, self.leave_type, self.from_date, self.to_date,
+				self.leave_balance = calculate_leave_balance_on(self.employee, self.leave_type, self.from_date, self.to_date,
 					consider_all_leaves_in_the_allocation_period=True)
 				if self.status != "Rejected" and (self.leave_balance < self.total_leave_days or not self.leave_balance):
 					if frappe.db.get_value("Leave Type", self.leave_type, "allow_negative"):
@@ -458,7 +458,7 @@ def get_leave_details(employee, date):
 			'leave_type': allocation.leave_type,
 		}, 'SUM(total_leaves_allocated)') or 0
 
-		remaining_leaves = get_leave_balance_on(employee, d, date, to_date = allocation.to_date,
+		remaining_leaves = calculate_leave_balance_on(employee, d, date, to_date = allocation.to_date,
 			consider_all_leaves_in_the_allocation_period=True)
 
 		end_date = allocation.to_date
@@ -494,7 +494,30 @@ def get_leave_balance_on(employee, leave_type, date, to_date=None, consider_all_
 		:param to_date: future date to check for allocation expiry
 		:param consider_all_leaves_in_the_allocation_period: consider all leaves taken till the allocation end date
 	'''
+	check_leave_balance_permission(employee)
+	return calculate_leave_balance_on(employee, leave_type, date, to_date,
+		consider_all_leaves_in_the_allocation_period)
 
+def check_leave_balance_permission(employee):
+	user = frappe.session.user
+	if user == "Administrator":
+		return
+
+	employee_details = frappe.get_all("Employee", filters={"name": employee},
+		fields=["leave_approver", "department"], limit=1)
+	if employee_details:
+		employee_details = employee_details[0]
+		if user == employee_details.leave_approver or frappe.has_permission("Employee", "read", employee):
+			return
+		if employee_details.department and frappe.db.exists("Department Approver", {
+			"parent": employee_details.department, "parentfield": "leave_approvers", "approver": user}):
+			return
+
+	frappe.throw(_("Not permitted to view the leave balance of Employee {0}").format(employee),
+		frappe.PermissionError)
+
+def calculate_leave_balance_on(employee, leave_type, date, to_date=None, consider_all_leaves_in_the_allocation_period=False):
+	''' Returns leave balance till date, without checking the caller's permission '''
 	if not to_date:
 		to_date = nowdate()
 
@@ -511,7 +534,7 @@ def get_leave_balance_on(employee, leave_type, date, to_date=None, consider_all_
 def get_leave_allocation_records(employee, date, leave_type=None):
 	''' returns the total allocated leaves and carry forwarded leaves based on ledger entries '''
 
-	conditions = ("and leave_type='%s'" % leave_type) if leave_type else ""
+	conditions = "and leave_type=%(leave_type)s" if leave_type else ""
 	allocation_details = frappe.db.sql("""
 		SELECT
 			SUM(CASE WHEN is_carry_forward = 1 THEN leaves ELSE 0 END) as cf_leaves,
@@ -530,7 +553,7 @@ def get_leave_allocation_records(employee, date, leave_type=None):
 			AND is_lwp=0
 			{0}
 		GROUP BY employee, leave_type
-	""".format(conditions), dict(date=date, employee=employee), as_dict=1) #nosec
+	""".format(conditions), dict(date=date, employee=employee, leave_type=leave_type), as_dict=1) #nosec
 
 	allocated_leaves = frappe._dict()
 	for d in allocation_details:
