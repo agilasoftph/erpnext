@@ -338,12 +338,12 @@ def create_loan_security_unpledge(unpledge_map, loan, company, applicant_type, a
 	return unpledge_request
 
 def validate_employee_currency_with_company_currency(applicant, company):
-	from erpnext.payroll.doctype.salary_structure_assignment.salary_structure_assignment import get_employee_currency
+	from erpnext.payroll.doctype.salary_structure_assignment.salary_structure_assignment import get_assigned_currency
 	if not applicant:
 		frappe.throw(_("Please select Applicant"))
 	if not company:
 		frappe.throw(_("Please select Company"))
-	employee_currency = get_employee_currency(applicant)
+	employee_currency = get_assigned_currency(applicant)
 	company_currency = erpnext.get_company_currency(company)
 	if employee_currency != company_currency:
 		frappe.throw(_("Loan cannot be repayed from salary for Employee {0} because salary is processed in currency {1}")

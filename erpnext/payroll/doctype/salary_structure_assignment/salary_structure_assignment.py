@@ -64,8 +64,30 @@ def get_assigned_salary_structure(employee, on_date):
 		})
 	return salary_structure[0][0] if salary_structure else None
 
+PAYROLL_READ_ROLES = ("HR User", "HR Manager", "System Manager")
+
+def validate_employee_access(employee):
+	"""Return the Employee name if the session user may read that employee's payroll data.
+
+	Callers must use the returned name for their lookups."""
+	user = frappe.session.user
+	if user != "Guest" and isinstance(employee, str):
+		employee_name, user_id = (employee and frappe.db.get_value("Employee", employee, ["name", "user_id"])) or (None, None)
+
+		if set(PAYROLL_READ_ROLES) & set(frappe.get_roles(user)):
+			return employee_name or employee
+
+		if employee_name and user_id == user:
+			return employee_name
+
+	frappe.throw(_("Not permitted to view payroll details of this Employee"), frappe.PermissionError)
+
 @frappe.whitelist()
 def get_employee_currency(employee):
+	employee = validate_employee_access(employee)
+	return get_assigned_currency(employee)
+
+def get_assigned_currency(employee):
 	employee_currency = frappe.db.get_value('Salary Structure Assignment', {'employee': employee}, 'currency')
 	if not employee_currency:
 		frappe.throw(_("There is no Salary Structure assigned to {0}. First assign a Salary Stucture.").format(employee))
