@@ -6,18 +6,34 @@ from __future__ import unicode_literals
 import frappe
 from frappe import _
 import json
+import re
 from frappe.model.document import Document
 from frappe.custom.doctype.custom_field.custom_field import create_custom_field
 from frappe import scrub
 from frappe.utils import cstr
 from frappe.utils.background_jobs import enqueue
 from frappe.model import core_doctypes_list
+from six import string_types
+
+# Dimension field names are interpolated into SQL as unquoted column names.
+SAFE_FIELDNAME_PATTERN = re.compile(r"^[^\W\d]\w{0,63}\Z", re.UNICODE)
+
+def is_safe_fieldname(fieldname):
+	return isinstance(fieldname, string_types) and bool(SAFE_FIELDNAME_PATTERN.match(fieldname))
+
+def validate_dimension_fieldname(fieldname):
+	if not is_safe_fieldname(fieldname):
+		frappe.throw(_("Accounting Dimension field name {0} is not valid. Use only letters, digits and "
+			"underscores, and do not start with a digit.").format(frappe.bold(fieldname)))
 
 class AccountingDimension(Document):
 	def before_insert(self):
 		self.set_fieldname_and_label()
+		validate_dimension_fieldname(self.fieldname)
 
 	def validate(self):
+		validate_dimension_fieldname(self.fieldname)
+
 		if self.document_type in core_doctypes_list + ('Accounting Dimension', 'Project',
 				'Cost Center', 'Accounting Dimension Detail', 'Company') :
 
@@ -186,7 +202,16 @@ def get_doctypes_with_dimensions():
 	return doclist
 
 def get_accounting_dimensions(as_list=True):
-	accounting_dimensions = frappe.get_all("Accounting Dimension", fields=["label", "fieldname", "disabled", "document_type"])
+	accounting_dimensions = []
+	for d in frappe.get_all("Accounting Dimension", fields=["label", "fieldname", "disabled", "document_type"]):
+		# Callers interpolate the returned field name into SQL, so return a copy of the value that was checked.
+		fieldname = d.fieldname
+		validate_dimension_fieldname(fieldname)
+		if d.fieldname != fieldname:
+			frappe.throw(_("Accounting Dimension field name changed while it was being validated."))
+
+		accounting_dimensions.append(frappe._dict(label=d.label, fieldname=fieldname,
+			disabled=d.disabled, document_type=d.document_type))
 
 	if as_list:
 		return [d.fieldname for d in accounting_dimensions]
@@ -197,6 +222,9 @@ def get_checks_for_pl_and_bs_accounts():
 	dimensions = frappe.db.sql("""SELECT p.label, p.disabled, p.fieldname, c.default_dimension, c.company, c.mandatory_for_pl, c.mandatory_for_bs
 		FROM `tabAccounting Dimension`p ,`tabAccounting Dimension Detail` c
 		WHERE p.name = c.parent""", as_dict=1)
+
+	for d in dimensions:
+		validate_dimension_fieldname(d.fieldname)
 
 	return dimensions
 
@@ -223,6 +251,9 @@ def get_dimensions(with_cost_center_and_project=False):
 	default_dimensions = frappe.db.sql("""SELECT p.fieldname, c.company, c.default_dimension
 		FROM `tabAccounting Dimension Detail` c, `tabAccounting Dimension` p
 		WHERE c.parent = p.name""", as_dict=1)
+
+	for d in dimension_filters + default_dimensions:
+		validate_dimension_fieldname(d.fieldname)
 
 	if with_cost_center_and_project:
 		dimension_filters.extend([
