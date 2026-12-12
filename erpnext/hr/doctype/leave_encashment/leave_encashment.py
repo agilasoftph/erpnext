@@ -89,9 +89,10 @@ class LeaveEncashment(Document):
 		return True
 
 	def get_leave_allocation(self):
-		leave_allocation = frappe.db.sql("""select name, to_date, total_leaves_allocated, carry_forwarded_leaves_count from `tabLeave Allocation` where '{0}'
-		between from_date and to_date and docstatus=1 and leave_type='{1}'
-		and employee= '{2}'""".format(self.encashment_date or getdate(nowdate()), self.leave_type, self.employee), as_dict=1) #nosec
+		leave_allocation = frappe.db.sql("""select name, to_date, total_leaves_allocated, carry_forwarded_leaves_count from `tabLeave Allocation` where %(date)s
+		between from_date and to_date and docstatus=1 and leave_type=%(leave_type)s
+		and employee=%(employee)s""", dict(date=self.encashment_date or getdate(nowdate()),
+			leave_type=self.leave_type, employee=self.employee), as_dict=1)
 
 		return leave_allocation[0] if leave_allocation else None
 
