@@ -3,6 +3,8 @@
 # For license information, please see license.txt
 
 from __future__ import unicode_literals
+from html import escape
+
 import frappe
 from frappe.model.document import Document
 from frappe import _
@@ -10,10 +12,18 @@ from frappe import _
 class ChequePrintTemplate(Document):
 	pass
 
+def get_message_as_text(message):
+	# The message is placed into Jinja source, so braces must not reach the template as delimiters.
+	return escape(message, quote=True).replace("{", "&#123;").replace("}", "&#125;")
+
+def get_position(value):
+	return float(value or 0)
+
 @frappe.whitelist()
 def create_or_update_cheque_print_format(template_name):
 	if not frappe.db.exists("Print Format", template_name):
 		cheque_print = frappe.new_doc("Print Format")
+		cheque_print.check_permission("create")
 		cheque_print.update({
 			"doc_type": "Payment Entry",
 			"standard": "No",
@@ -23,6 +33,7 @@ def create_or_update_cheque_print_format(template_name):
 		})
 	else:
 		cheque_print = frappe.get_doc("Print Format", template_name)
+		cheque_print.check_permission("write")
 
 	doc = frappe.get_doc("Cheque Print Template", template_name)
 
@@ -69,30 +80,25 @@ def create_or_update_cheque_print_format(template_name):
 			{{doc.company}}
 		</span>
 	</div>
-</div>"""%{
-		"starting_position_from_top_edge": doc.starting_position_from_top_edge \
+</div>"""%dict({
+		fieldname: get_position(doc.get(fieldname)) for fieldname in (
+			"cheque_width", "cheque_height",
+			"acc_pay_dist_from_top_edge", "acc_pay_dist_from_left_edge",
+			"date_dist_from_top_edge", "date_dist_from_left_edge",
+			"acc_no_dist_from_top_edge", "acc_no_dist_from_left_edge",
+			"payer_name_from_top_edge", "payer_name_from_left_edge",
+			"amt_in_words_from_top_edge", "amt_in_words_from_left_edge",
+			"amt_in_word_width", "amt_in_words_line_spacing",
+			"amt_in_figures_from_top_edge", "amt_in_figures_from_left_edge",
+			"signatory_from_top_edge", "signatory_from_left_edge"
+		)
+	},
+		starting_position_from_top_edge=get_position(doc.starting_position_from_top_edge) \
 			if doc.cheque_size == "A4" else 0.0,
-		"cheque_width": doc.cheque_width, "cheque_height": doc.cheque_height,
-		"acc_pay_dist_from_top_edge": doc.acc_pay_dist_from_top_edge,
-		"acc_pay_dist_from_left_edge": doc.acc_pay_dist_from_left_edge,
-		"message_to_show": doc.message_to_show if doc.message_to_show else _("Account Pay Only"),
-		"date_dist_from_top_edge": doc.date_dist_from_top_edge,
-		"date_dist_from_left_edge": doc.date_dist_from_left_edge,
-		"acc_no_dist_from_top_edge": doc.acc_no_dist_from_top_edge,
-		"acc_no_dist_from_left_edge": doc.acc_no_dist_from_left_edge,
-		"payer_name_from_top_edge": doc.payer_name_from_top_edge,
-		"payer_name_from_left_edge": doc.payer_name_from_left_edge,
-		"amt_in_words_from_top_edge": doc.amt_in_words_from_top_edge,
-		"amt_in_words_from_left_edge": doc.amt_in_words_from_left_edge,
-		"amt_in_word_width": doc.amt_in_word_width,
-		"amt_in_words_line_spacing": doc.amt_in_words_line_spacing,
-		"amt_in_figures_from_top_edge": doc.amt_in_figures_from_top_edge,
-		"amt_in_figures_from_left_edge": doc.amt_in_figures_from_left_edge,
-		"signatory_from_top_edge": doc.signatory_from_top_edge,
-		"signatory_from_left_edge": doc.signatory_from_left_edge
-	}
+		message_to_show=get_message_as_text(doc.message_to_show or _("Account Pay Only"))
+	)
 
-	cheque_print.save(ignore_permissions=True)
+	cheque_print.save()
 
 	frappe.db.set_value("Cheque Print Template", template_name, "has_print_format", 1)
 
